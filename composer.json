@@ -1,5 +1,5 @@
 {
-    "name": "samoritano/linkedin-api-php-client-v2",
+    "name": "ycloudyusa/linkedin-api-php-client",
     "description": "This package is an SDK for using LinkedIn V2 Marketing API. You can use it for managing Company Pages in this social network",
     "type": "library",
     "keywords": [
@@ -14,6 +14,9 @@
         "php": "^7.4 || ^8.0",
         "ext-curl": "*",
         "guzzlehttp/guzzle": "^7.3.0 || ^8.0"
+    },
+    "replace": {
+        "samoritano/linkedin-api-php-client-v2": "self.version"
     },
     "license": "MIT",
     "support": {
