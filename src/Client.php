@@ -353,10 +353,12 @@ class Client
     public static function responseToArray($response)
     {
         if ($contents = $response->getBody()->getContents()) {
-            return \GuzzleHttp\json_decode(
-                $contents,
-                true
-            );
+            // Guzzle 8 has no \GuzzleHttp\json_decode(); keep its exception.
+            $data = json_decode($contents, true);
+            if (json_last_error() !== JSON_ERROR_NONE) {
+                throw new \InvalidArgumentException('json_decode error: ' . json_last_error_msg());
+            }
+            return $data;
         }
 
         if ($contents = $response->getHeaders()) {
@@ -650,7 +652,11 @@ class Client
             $options['body'] = Query::build($params, false);
             return $options;
         }
-        $options['body'] = \GuzzleHttp\json_encode($params);
+        $body = json_encode($params);
+        if (json_last_error() !== JSON_ERROR_NONE) {
+            throw new \InvalidArgumentException('json_encode error: ' . json_last_error_msg());
+        }
+        $options['body'] = $body;
         return $options;
     }
 }
