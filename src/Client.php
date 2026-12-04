@@ -32,15 +32,19 @@ class Client
 {
 
     /**
-     * Grant type for authorization code
+     * Grant type
      */
     const OAUTH2_GRANT_TYPE = 'authorization_code';
 
     /**
-     * Gran type for refresh token
+     * Grant type
      */
+    const REFRESH_TOKEN_GRANT_TYPE = 'refresh_token';
 
-    const OAUTH2_REFRESH_TOKEN = 'refresh_token';
+    /**
+     * Old name of REFRESH_TOKEN_GRANT_TYPE, kept from 0.2.0.
+     */
+    const OAUTH2_REFRESH_TOKEN = self::REFRESH_TOKEN_GRANT_TYPE;
 
     /**
      * Response type
@@ -109,6 +113,8 @@ class Client
      * @var bool
      */
     protected $useTokenParam = false;
+
+    protected $httpHandler = null;
 
     /**
      * @return bool
@@ -285,7 +291,8 @@ class Client
                     'Content-Type' => 'application/json',
                     'x-li-format' => 'json',
                     'Connection' => 'Keep-Alive'
-                ]
+                ],
+                'handler' => $this->httpHandler
             ]);
             try {
                 $response = $guzzle->post($uri, ['form_params' => [
@@ -308,7 +315,9 @@ class Client
     /**
      * Retrieve Access Token from Previously stored Refresh Token
      * If Refresh Token is not provided nor setted, will return null
-
+     *
+     * Kept from 0.2.0: 0.1.4 replaced it with refreshAccessToken(), and a
+     * patch release must not remove a public method.
      *
      * @param string $refreshToken
      *
@@ -324,7 +333,8 @@ class Client
                     'Content-Type' => 'application/json',
                     'x-li-format' => 'json',
                     'Connection' => 'Keep-Alive'
-                ]
+                ],
+                'handler' => $this->httpHandler
             ]);
             try {
                 $response = $guzzle->post($uri, ['form_params' => [
@@ -340,6 +350,41 @@ class Client
                 AccessToken::fromResponse($response)
             );
         }
+        return $this->accessToken;
+    }
+
+    /**
+     *
+     * @param AccessToken $token
+     * @return AccessToken
+     */
+    public function refreshAccessToken(AccessToken $token)
+    {
+        $uri = $this->buildUrl('accessToken', []);
+        $guzzle = new GuzzleClient([
+            'headers' => [
+                'Content-Type' => 'application/json',
+                'x-li-format' => 'json',
+                'Connection' => 'Keep-Alive'
+            ],
+            'handler' => $this->httpHandler
+        ]);
+
+        try {
+            $response = $guzzle->post($uri, ['form_params' => [
+                'grant_type' => self::REFRESH_TOKEN_GRANT_TYPE,
+                'refresh_token' => $token->getRefreshToken(),
+                'client_id' => $this->getClientId(),
+                'client_secret' => $this->getClientSecret(),
+            ]]);
+        } catch (RequestException $exception) {
+            throw Exception::fromRequestException($exception);
+        }
+
+        $this->setAccessToken(
+            AccessToken::fromResponse($response)
+        );
+
         return $this->accessToken;
     }
 
@@ -361,6 +406,8 @@ class Client
             return $data;
         }
 
+        // An empty body gives the headers (or []), as in 0.2.0, not the
+        // response object of 0.1.4: callers read the result as an array.
         if ($contents = $response->getHeaders()) {
              return $contents;
         }
@@ -443,6 +490,22 @@ class Client
     {
         $this->state = $state;
         return $this;
+    }
+
+    /**
+     * @return null
+     */
+    public function getHttpHandler()
+    {
+        return $this->httpHandler;
+    }
+
+    /**
+     * @param null $httpHandler
+     */
+    public function setHttpHandler($httpHandler): void
+    {
+        $this->httpHandler = $httpHandler;
     }
 
     /**
@@ -536,6 +599,7 @@ class Client
     public function api($endpoint, array $params = [], $method = Method::GET)
     {
         $headers = $this->getApiHeaders();
+        $options = $this->prepareOptions($params, $method);
         Method::isMethodSupported($method);
         if ($this->isUsingTokenParam()) {
             $params['oauth2_access_token'] = $this->accessToken->getToken();
@@ -545,13 +609,13 @@ class Client
         $guzzle = new GuzzleClient([
             'base_uri' => $this->getApiRoot(),
             'headers' => $headers,
+            'handler' => $this->httpHandler
         ]);
         if (!empty($params) && Method::GET === $method) {
             $endpoint .= '?' . Query::build($params);
         }
-
         try {
-            $response = $guzzle->request($method, $endpoint, $params);
+            $response = $guzzle->request($method, $endpoint, $options);
         } catch (RequestException $requestException) {
             throw Exception::fromRequestException($requestException);
         }
@@ -573,15 +637,16 @@ class Client
     }
 
     /**
-     * @param $endpoint
-     * @param array $params
-     * @param bool $rawData
+     * Make API call to LinkedIn using POST method
+     *
+     * @param string $endpoint
+     * @param array  $params
+     *
      * @return array
-     * @throws Exception
+     * @throws \LinkedIn\Exception
      */
-    public function post($endpoint, array $params = [], bool $rawData = false)
+    public function post($endpoint, array $params = [])
     {
-        $params = $this->prepareOptions($params, $rawData);
         return $this->api($endpoint, $params, Method::POST);
     }
 
@@ -608,14 +673,12 @@ class Client
     {
         $headers = $this->getApiHeaders();
         unset($headers['Content-Type']);
-        //$headers = [];
-        if ($this->isUsingTokenParam()) {
-            //
-        } else {
+        if (!$this->isUsingTokenParam()) {
             $headers['Authorization'] = 'Bearer ' . $this->accessToken->getToken();
         }
         $guzzle = new GuzzleClient([
-            'base_uri' => $this->getApiRoot()
+            'base_uri' => $this->getApiRoot(),
+            'handler' => $this->httpHandler
         ]);
         $fileinfo = pathinfo($path);
         $filename = preg_replace('/\W+/', '_', $fileinfo['filename']);
@@ -642,21 +705,19 @@ class Client
 
     /**
      * @param array $params
-     * @param bool $rawData
-     * @return array
+     * @param string $method
+     * @return mixed
      */
-    protected function prepareOptions(array $params, bool $rawData = false)
+    protected function prepareOptions(array $params, $method)
     {
         $options = [];
-        if ($rawData) {
-            $options['body'] = Query::build($params, false);
-            return $options;
+        if ($method === Method::POST || $method === Method::PUT ) {
+            $body = json_encode($params);
+            if (json_last_error() !== JSON_ERROR_NONE) {
+                throw new \InvalidArgumentException('json_encode error: ' . json_last_error_msg());
+            }
+            $options['body'] = $body;
         }
-        $body = json_encode($params);
-        if (json_last_error() !== JSON_ERROR_NONE) {
-            throw new \InvalidArgumentException('json_encode error: ' . json_last_error_msg());
-        }
-        $options['body'] = $body;
         return $options;
     }
 }
