@@ -80,7 +80,8 @@ class Exception extends \Exception
      */
     private static function extractErrorDescription($exception)
     {
-        $response = $exception->getResponse();
+        // In Guzzle 8 only ResponseException, a subclass, has getResponse().
+        $response = method_exists($exception, 'getResponse') ? $exception->getResponse() : null;
         if (!$response) {
             return null;
         }
